@@ -4,10 +4,11 @@ import { AudioController } from './utils/audioUtils';
 import { Accent, HistoryItem, VoiceStyle } from './types';
 import { VOICES } from './constants';
 import VoiceSelector from './components/VoiceSelector';
+import VoiceCloner from './components/VoiceCloner';
 import SettingsPanel from './components/SettingsPanel';
 import TextInput from './components/TextInput';
 import HistoryList from './components/HistoryList';
-import { Sparkles, Loader2, Volume2, AlertCircle } from 'lucide-react';
+import { Sparkles, Loader2, Volume2, AlertCircle, Mic2, Users, AlertTriangle } from 'lucide-react';
 
 const App: React.FC = () => {
   // State
@@ -18,8 +19,13 @@ const App: React.FC = () => {
   const [speed, setSpeed] = useState<number>(1.0);
   const [pitch, setPitch] = useState<number>(0);
   
+  // Voice Mode: 'preset' or 'clone'
+  const [voiceMode, setVoiceMode] = useState<'preset' | 'clone'>('preset');
+  const [clonedAudioBase64, setClonedAudioBase64] = useState<string | null>(null);
+
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null); // New warning state
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [lastAudio, setLastAudio] = useState<string | null>(null);
 
@@ -41,20 +47,41 @@ const App: React.FC = () => {
       setError("Por favor escribe algún texto.");
       return;
     }
+    
+    if (voiceMode === 'clone' && !clonedAudioBase64) {
+      setError("Por favor graba o sube un audio de referencia para clonar.");
+      return;
+    }
+
     setError(null);
+    setWarning(null);
     setIsLoading(true);
     audioController.stop(); // Stop current playback
 
     try {
-      const voiceOption = VOICES.find(v => v.id === selectedVoiceId);
-      if (!voiceOption) throw new Error("Voz no válida");
+      let voiceName = "Clonada";
+      let apiVoiceName = "Puck"; // Fallback for logic
 
-      const base64Audio = await generateSpeechWithGemini(
+      if (voiceMode === 'preset') {
+         const voiceOption = VOICES.find(v => v.id === selectedVoiceId);
+         if (!voiceOption) throw new Error("Voz no válida");
+         voiceName = voiceOption.name;
+         apiVoiceName = voiceOption.apiVoiceName;
+      }
+
+      const result = await generateSpeechWithGemini(
         text,
-        voiceOption.apiVoiceName,
+        apiVoiceName,
         accent,
-        style
+        style,
+        voiceMode === 'clone' ? clonedAudioBase64! : undefined
       );
+
+      const base64Audio = result.audioData;
+
+      if (result.isFallback && voiceMode === 'clone') {
+        setWarning("El modelo experimental de clonación no estuvo disponible. Se utilizó una voz estándar similar.");
+      }
 
       // Save to history
       const newItem: HistoryItem = {
@@ -63,7 +90,7 @@ const App: React.FC = () => {
         timestamp: Date.now(),
         audioBase64: base64Audio,
         settings: {
-          voice: voiceOption.name,
+          voice: voiceName,
           style: style,
           accent: accent
         }
@@ -116,10 +143,36 @@ const App: React.FC = () => {
           
           {/* Left Column: Controls */}
           <div className="lg:col-span-4 space-y-8">
-            <VoiceSelector 
-              selectedVoiceId={selectedVoiceId} 
-              onSelect={setSelectedVoiceId} 
-            />
+            
+            {/* Mode Tabs */}
+            <div className="bg-slate-800 p-1 rounded-lg flex">
+              <button
+                onClick={() => setVoiceMode('preset')}
+                className={`flex-1 flex items-center justify-center py-2 text-sm font-medium rounded-md transition-all
+                  ${voiceMode === 'preset' ? 'bg-slate-700 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+              >
+                <Users className="w-4 h-4 mr-2" />
+                Voces Predefinidas
+              </button>
+              <button
+                onClick={() => setVoiceMode('clone')}
+                className={`flex-1 flex items-center justify-center py-2 text-sm font-medium rounded-md transition-all
+                  ${voiceMode === 'clone' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+              >
+                <Mic2 className="w-4 h-4 mr-2" />
+                Clonar Voz
+              </button>
+            </div>
+
+            {voiceMode === 'preset' ? (
+              <VoiceSelector 
+                selectedVoiceId={selectedVoiceId} 
+                onSelect={setSelectedVoiceId} 
+              />
+            ) : (
+              <VoiceCloner onAudioReady={setClonedAudioBase64} />
+            )}
+
             <SettingsPanel 
               accent={accent} setAccent={setAccent}
               style={style} setStyle={setStyle}
@@ -134,9 +187,16 @@ const App: React.FC = () => {
             <TextInput text={text} setText={setText} />
 
             {error && (
-              <div className="flex items-center p-4 bg-red-500/10 border border-red-500/20 text-red-400 rounded-lg text-sm">
+              <div className="flex items-center p-4 bg-red-500/10 border border-red-500/20 text-red-400 rounded-lg text-sm animate-fade-in">
                 <AlertCircle className="w-5 h-5 mr-2 flex-shrink-0" />
                 {error}
+              </div>
+            )}
+
+            {warning && (
+              <div className="flex items-center p-4 bg-yellow-500/10 border border-yellow-500/20 text-yellow-300 rounded-lg text-sm animate-fade-in">
+                <AlertTriangle className="w-5 h-5 mr-2 flex-shrink-0" />
+                {warning}
               </div>
             )}
 
@@ -147,18 +207,20 @@ const App: React.FC = () => {
                 className={`flex-1 flex items-center justify-center py-4 rounded-xl text-white font-bold text-lg shadow-lg transition-all transform active:scale-95
                   ${isLoading 
                     ? 'bg-slate-700 cursor-not-allowed opacity-70' 
-                    : 'bg-gradient-to-r from-primary to-accent hover:shadow-primary/30 hover:brightness-110'
+                    : voiceMode === 'clone'
+                      ? 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:shadow-indigo-500/30'
+                      : 'bg-gradient-to-r from-primary to-accent hover:shadow-primary/30'
                   }`}
               >
                 {isLoading ? (
                   <>
                     <Loader2 className="w-6 h-6 mr-2 animate-spin" />
-                    Generando...
+                    {voiceMode === 'clone' ? 'Clonando y Generando...' : 'Generando...'}
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-6 h-6 mr-2" />
-                    Generar Audio
+                    {voiceMode === 'clone' ? 'Generar Voz Clonada' : 'Generar Audio'}
                   </>
                 )}
               </button>

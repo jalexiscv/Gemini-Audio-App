@@ -168,6 +168,66 @@ export const createMp3Blob = (base64: string): Blob => {
   return new Blob(mp3Data, { type: 'audio/mp3' });
 };
 
+export const blobToBase64 = (blob: Blob): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const base64String = reader.result as string;
+      // Remove data URL prefix (e.g., "data:audio/wav;base64,")
+      const base64Data = base64String.split(',')[1];
+      resolve(base64Data);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+};
+
+// New Helper: Convert any audio base64 file string to PCM 16kHz Base64 for Live API
+export const base64FileTo16kPCM = async (base64File: string): Promise<string> => {
+  // 1. Decode base64 to ArrayBuffer
+  const binaryString = atob(base64File);
+  const len = binaryString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  
+  // 2. Decode Audio Data using an OfflineContext (to handle resampling)
+  // We use 16000Hz as target sample rate
+  const offlineCtx = new OfflineAudioContext(1, 48000, 16000); 
+  // Note: OfflineContext length is arbitrary here since decodeAudioData handles duration. 
+  // However, decodeAudioData requires a context. 
+  // We can use the window AudioContext to decode, then offline to resample if needed, 
+  // but usually decodeAudioData returns buffer at context's rate OR file's rate.
+  
+  const tempCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
+  const audioBuffer = await tempCtx.decodeAudioData(bytes.buffer.slice(0));
+  
+  // 3. Extract data (Float32) and convert to Int16
+  const pcmData = audioBuffer.getChannelData(0);
+  const pcm16 = new Int16Array(pcmData.length);
+  for (let i = 0; i < pcmData.length; i++) {
+    // Clamp between -1 and 1
+    let s = Math.max(-1, Math.min(1, pcmData[i]));
+    // Scale to 16-bit integer range
+    pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+  }
+  
+  // 4. Convert Int16Array to Base64
+  let binary = '';
+  const pcmBytes = new Uint8Array(pcm16.buffer);
+  const pcmLen = pcmBytes.byteLength;
+  
+  // Process in chunks to avoid stack overflow with String.fromCharCode
+  const chunk = 8192;
+  for (let i = 0; i < pcmLen; i += chunk) {
+    binary += String.fromCharCode.apply(null, Array.from(pcmBytes.subarray(i, i + chunk)));
+  }
+  
+  tempCtx.close();
+  return btoa(binary);
+};
+
 function writeString(view: DataView, offset: number, string: string) {
   for (let i = 0; i < string.length; i++) {
     view.setUint8(offset + i, string.charCodeAt(i));
