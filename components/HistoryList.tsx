@@ -1,7 +1,7 @@
 import React from 'react';
 import { HistoryItem } from '../types';
 import { Download, Play, Clock } from 'lucide-react';
-import { createWavBlob } from '../utils/audioUtils';
+import { createMp3Blob } from '../utils/audioUtils';
 
 interface HistoryListProps {
   history: HistoryItem[];
@@ -10,12 +10,12 @@ interface HistoryListProps {
 
 const HistoryList: React.FC<HistoryListProps> = ({ history, onPlay }) => {
   const downloadAudio = (base64: string, id: string) => {
-    // Wrap raw PCM in WAV container for browser compatibility
-    const blob = createWavBlob(base64);
+    // Encode to MP3 using lamejs
+    const blob = createMp3Blob(base64);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `vocesia-audio-${id}.wav`;
+    link.download = `vocesia-audio-${id}.mp3`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -64,7 +64,7 @@ const HistoryList: React.FC<HistoryListProps> = ({ history, onPlay }) => {
               <button
                 onClick={() => downloadAudio(item.audioBase64, item.id)}
                 className="p-2 bg-slate-700 text-slate-200 rounded-full hover:bg-green-600 hover:text-white transition-colors"
-                title="Descargar"
+                title="Descargar MP3"
               >
                 <Download className="w-4 h-4" />
               </button>

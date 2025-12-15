@@ -1,3 +1,6 @@
+// Declare global lamejs loaded from script tag
+declare var lamejs: any;
+
 export class AudioController {
   private audioContext: AudioContext | null = null;
   private sourceNode: AudioBufferSourceNode | null = null;
@@ -121,45 +124,48 @@ export class AudioController {
   }
 }
 
-export const createWavBlob = (base64: string): Blob => {
+export const createMp3Blob = (base64: string): Blob => {
   const binaryString = atob(base64);
   const len = binaryString.length;
-  const bytes = new Uint8Array(len);
+
+  // 1. Extract 16-bit PCM samples from base64 string
+  // Gemini data is Little Endian
+  const buffer = new ArrayBuffer(len);
+  const view = new DataView(buffer);
   for (let i = 0; i < len; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
+    view.setUint8(i, binaryString.charCodeAt(i));
   }
 
-  const wavHeader = new ArrayBuffer(44);
-  const view = new DataView(wavHeader);
+  // Create Int16Array of samples
+  const samples = new Int16Array(len / 2);
+  for (let i = 0; i < samples.length; i++) {
+    samples[i] = view.getInt16(i * 2, true); // Read as Little Endian
+  }
 
-  // RIFF identifier
-  writeString(view, 0, 'RIFF');
-  // file length
-  view.setUint32(4, 36 + len, true);
-  // RIFF type
-  writeString(view, 8, 'WAVE');
-  // format chunk identifier
-  writeString(view, 12, 'fmt ');
-  // format chunk length
-  view.setUint32(16, 16, true);
-  // sample format (1 is PCM)
-  view.setUint16(20, 1, true);
-  // channel count (1 for mono)
-  view.setUint16(22, 1, true);
-  // sample rate (24000 Hz)
-  view.setUint32(24, 24000, true);
-  // byte rate (sample rate * block align)
-  view.setUint32(28, 24000 * 2, true);
-  // block align (channel count * bytes per sample)
-  view.setUint16(32, 2, true);
-  // bits per sample
-  view.setUint16(34, 16, true);
-  // data chunk identifier
-  writeString(view, 36, 'data');
-  // data chunk length
-  view.setUint32(40, len, true);
+  // 2. Initialize lamejs Encoder
+  // 1 channel (mono), 24000 Hz sample rate, 128 kbps bitrate
+  const mp3encoder = new lamejs.Mp3Encoder(1, 24000, 128);
+  
+  const mp3Data: Int8Array[] = [];
+  
+  // 3. Encode samples
+  // Encode the whole buffer (lamejs handles blocks internally, but passing chunk by chunk is safer for large files)
+  const sampleBlockSize = 1152;
+  for (let i = 0; i < samples.length; i += sampleBlockSize) {
+    const sampleChunk = samples.subarray(i, i + sampleBlockSize);
+    const mp3buf = mp3encoder.encodeBuffer(sampleChunk);
+    if (mp3buf.length > 0) {
+      mp3Data.push(mp3buf);
+    }
+  }
+  
+  // 4. Flush encoder
+  const endBuf = mp3encoder.flush();
+  if (endBuf.length > 0) {
+    mp3Data.push(endBuf);
+  }
 
-  return new Blob([wavHeader, bytes], { type: 'audio/wav' });
+  return new Blob(mp3Data, { type: 'audio/mp3' });
 };
 
 function writeString(view: DataView, offset: number, string: string) {

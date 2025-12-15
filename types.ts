@@ -25,7 +25,8 @@ export interface HistoryItem {
 export enum Accent {
   SPAIN = 'España',
   MEXICO = 'México',
-  ARGENTINA = 'Argentina'
+  ARGENTINA = 'Argentina',
+  COLOMBIA = 'Colombia'
 }
 
 export enum VoiceStyle {
