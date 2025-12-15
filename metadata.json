@@ -1,0 +1,5 @@
+{
+  "name": "VocesIA - Generador TTS",
+  "description": "Aplicación de generación de voz a texto avanzada utilizando Gemini API con control de acentos, estilos y efectos de sonido.",
+  "requestFramePermissions": []
+}
